@@ -1,0 +1,54 @@
+# Ten plik żyje w publicznym repo dziakub/sniezka-2027 (.github/workflows/odswiez.yml).
+# Publiczne repo = darmowe minuty GitHub Actions, więc strona może się odświeżać często.
+# Odpala go co godzinę (wieczorem co 30 min) worker Cloudflare „sniezka-odswiez”,
+# bo zwykły cron GitHuba spóźnia się nawet o kilkanaście godzin.
+name: Odswiezanie z Garmina
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "45 */4 * * *"   # zapas na wypadek awarii workera
+
+concurrency:
+  group: odswiez
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  zbuduj:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kod planu (prywatne repo)
+        uses: actions/checkout@v4
+        with:
+          repository: dziakub/plan-sniezka
+          ssh-key: ${{ secrets.PLAN_REPO_KEY }}
+      - name: Opublikowana strona
+        uses: actions/checkout@v4
+        with:
+          path: publikacja
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -q -r requirements.txt
+      # wyjście wyciszone, bo logi publicznego repo widzi każdy
+      - name: Dane z Garmina
+        env:
+          GARMIN_TOKENS: ${{ secrets.GARMIN_TOKENS }}
+        run: python skrypty/zbierz_dane.py > /dev/null
+      - name: Zbuduj zaszyfrowana strone
+        env:
+          PLAN_HASLO: ${{ secrets.PLAN_HASLO }}
+        run: python skrypty/zbuduj_strone.py > /dev/null
+      - name: Opublikuj
+        run: |
+          cd publikacja
+          git config user.name "plan-bot"
+          git config user.email "plan-bot@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && echo "bez zmian" && exit 0
+          git commit -q -m "Aktualizacja $(date +%F\ %H:%M)"
+          git push -q
